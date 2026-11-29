@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useMachineDetails, useLatestThread } from "../api";
-import type { MachineDetails as Details, DiskUsage, LocalProject, MachineView, Size } from "../types";
+import { call, errorText, useLatestThread, useLinkedDevices, useMachineDetails } from "../api";
+import type { MachineDetails as Details, DiskUsage, LocalProject, MachineView, PairingKind, Size } from "../types";
 import {
   ACTIONS,
   autoSleep,
@@ -101,7 +101,7 @@ export function MachineDetails({
         {gone ? null : <Disk m={m} usage={d?.diskUsage ?? m.diskUsage} sizes={sizes} busy={busy} onAction={onAction} />}
         <Agents m={m} d={d} signInUrl={signInUrl} pending={pending} onAction={onAction} />
         <GitHub m={m} signedIn={m.githubSignedIn || !!d?.githubSignedIn} signInCode={signInCode} pending={pending} onAction={onAction} />
-        {gone ? null : <Connect m={m} d={d} pending={pending} onAction={onAction} />}
+        {gone ? null : <Connect m={m} d={d} pending={pending} onAction={onAction} onError={onError} />}
         <Projects m={m} pickProject={pickProject} onAddProject={onAddProject} />
         <MachineMore
           m={m}
@@ -503,37 +503,104 @@ function Agents({
   );
 }
 
+async function copyText(text: string): Promise<boolean> {
+  const direct = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+  if (direct) return true;
+  const el = document.createElement("textarea");
+  el.value = text;
+  el.setAttribute("readonly", "");
+  el.style.position = "fixed";
+  el.style.opacity = "0";
+  document.body.appendChild(el);
+  el.select();
+  const ok = document.execCommand?.("copy") ?? false;
+  document.body.removeChild(el);
+  return ok;
+}
+
 function Connect({
   m,
   d,
   pending,
   onAction,
+  onError,
 }: {
   m: MachineView;
   d: Details | null;
   pending: string | null;
   onAction: (a: Action) => void;
+  onError: (text: string) => void;
 }) {
   const addressInput = useRef<HTMLInputElement>(null);
-  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+  const { devices } = useLinkedDevices(d?.connect);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [mintingKey, setMintingKey] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
   const address = d?.handoff?.address;
   const running = !!d?.handoff?.settingUp || pending === ACTIONS.connect.busy;
   const asleep = m.state === "asleep" || m.state === "sleeping";
   const awake = m.state === "idle" || m.state === "working";
   const reachable = awake && d?.handoff?.reachable === true;
+  const canMint = Boolean(address || d?.connect);
   const status = asleep ? "Asleep" : m.state === "waking" ? "Waking up" : reachable ? "Reachable"
     : awake && d?.handoff?.reachable !== false ? "Unverified" : "Unreachable";
 
+  useEffect(() => {
+    setCopiedKey(null);
+    setFeedback(null);
+  }, [m.id]);
+
   const copyAddress = async () => {
     if (!address) return;
-    const copied = await navigator.clipboard?.writeText(address).then(() => true, () => false);
+    const copied = await copyText(address);
     if (!copied) {
       addressInput.current?.focus();
       addressInput.current?.select();
-      if (!document.execCommand?.("copy")) return;
+      if (!document.execCommand?.("copy")) {
+        onError("Couldn't copy the handoff address to the clipboard.");
+        return;
+      }
     }
-    setCopiedAddress(address);
+    setCopiedKey("address");
+    setFeedback("Copied handoff address.");
   };
+
+  // Mints a fresh one-time pairing URL or `t3 environment link` command per click; the secret
+  // never lives in React state or the DOM (same approach as InstaADE's one-time pairing copy).
+  const copyHandoffLink = async (key: string, kind: PairingKind, deviceLabel?: string) => {
+    setMintingKey(key);
+    try {
+      const link = await call("create_handoff_link", { id: m.id, kind, deviceLabel });
+      const ok = await copyText(link.value);
+      if (!ok) {
+        onError("Couldn't copy the pairing link to the clipboard.");
+        return;
+      }
+      setCopiedKey(key);
+      const mins = Math.max(1, Math.round(link.expiresInSecs / 60));
+      if (kind === "pairUrl") {
+        setFeedback(
+          deviceLabel
+            ? `Copied one-time pairing link for ${deviceLabel}. Paste in T3 Code → Settings → Environments → Add or Add route (works once, ${mins} min).`
+            : `Copied one-time pairing link. Paste in T3 Code → Settings → Environments → Add or Add route (works once, ${mins} min).`,
+        );
+      } else {
+        setFeedback(
+          deviceLabel
+            ? `Copied one-time link command for ${deviceLabel}. Run it there to link this machine (works once, ${mins} min).`
+            : `Copied one-time link command. Run it on another device to link this machine (works once, ${mins} min).`,
+        );
+      }
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setMintingKey((cur) => (cur === key ? null : cur));
+    }
+  };
+
+  const otherDevices = devices ?? [];
+  const firstDevice = otherDevices[0]?.label;
 
   return (
     <Section title="Cross-machine handoffs">
@@ -573,20 +640,138 @@ function Connect({
               )}
             </li>
             {address ? (
-              <li className="line handoff-address">
-                <input ref={addressInput} aria-label="Handoff address" value={address} readOnly />
-                <button type="button" className="btn btn-sm btn-outline" onClick={() => void copyAddress()}>
-                  {copiedAddress === address ? "Copied" : "Copy address"}
-                </button>
-              </li>
+              <>
+                <li className="line">
+                  <code className="handoff-preview" title={`${address}/pair#token=••••••`}>
+                    {address}/pair#token=••••••
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
+                    disabled={!!pending || !!mintingKey}
+                    aria-busy={mintingKey === "pairUrl"}
+                    onClick={() => void copyHandoffLink("pairUrl", "pairUrl")}
+                  >
+                    {mintingKey === "pairUrl" ? (
+                      <>
+                        <Dots /> Minting
+                      </>
+                    ) : copiedKey === "pairUrl" ? (
+                      "Copied"
+                    ) : (
+                      "Copy pairing link"
+                    )}
+                  </button>
+                </li>
+                <li className="line handoff-address">
+                  <input ref={addressInput} aria-label="Handoff address" value={address} readOnly />
+                  <span className="handoff-actions">
+                    <button type="button" className="btn btn-sm btn-quiet" onClick={() => void copyAddress()}>
+                      {copiedKey === "address" ? "Copied" : "Copy address"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-quiet"
+                      disabled={!!pending || !!mintingKey}
+                      aria-busy={mintingKey === "cli"}
+                      onClick={() => void copyHandoffLink("cli", "cliCommand")}
+                    >
+                      {mintingKey === "cli" ? (
+                        <>
+                          <Dots /> Minting
+                        </>
+                      ) : copiedKey === "cli" ? (
+                        "Copied"
+                      ) : (
+                        "Copy CLI link"
+                      )}
+                    </button>
+                  </span>
+                </li>
+              </>
             ) : null}
-            <li className="hint handoff-hint">
-              {running ? d.connect ? "Waiting for the T3 Connect tunnel to answer." : "Approve T3 Connect in the browser when prompted."
-                : !d.connect ? "Use your T3 account to make this machine discoverable for handoffs."
-                : asleep ? "Wake this machine before handing off from another device."
-                : reachable ? "Pick this machine by name in T3 Code when handing off."
-                : "T3 Connect is configured. Reachability will update while the machine is awake."}
+
+            <li className="line handoff-subhead">
+              <div className="linked-device">
+                <span className="linked-device-name">This computer</span>
+                <span className={`linked-device-status${m.paired ? " is-ok" : ""}`}>
+                  {m.paired ? "Paired locally" : "Not paired yet"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                disabled={!!pending}
+                onClick={() => onAction(ACTIONS.pair)}
+              >
+                {m.paired ? "Pair again" : "Pair"}
+              </button>
             </li>
+
+            {otherDevices.map((dev) => {
+              const cliKey = `dev-cli:${dev.environmentId}`;
+              const urlKey = `dev-url:${dev.environmentId}`;
+              return (
+                <li key={dev.environmentId} className="line">
+                  <div className="linked-device">
+                    <span className="linked-device-name" title={dev.label}>
+                      {dev.label}
+                    </span>
+                    <span className={`linked-device-status${dev.reachable ? " is-ok" : ""}`}>
+                      {dev.reachable === true ? "Reachable" : dev.reachable === false ? "Unreachable" : "Linked device"}
+                    </span>
+                  </div>
+                  {canMint ? (
+                    <span className="handoff-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline"
+                        disabled={!!pending || !!mintingKey}
+                        aria-busy={mintingKey === cliKey}
+                        title={`Copy one-time t3 environment link command for ${dev.label}`}
+                        onClick={() => void copyHandoffLink(cliKey, "cliCommand", dev.label)}
+                      >
+                        {mintingKey === cliKey ? <Dots /> : copiedKey === cliKey ? "Copied" : "Copy link"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-quiet"
+                        disabled={!!pending || !!mintingKey}
+                        aria-busy={mintingKey === urlKey}
+                        title={`Copy one-time pairing URL for ${dev.label}`}
+                        onClick={() => void copyHandoffLink(urlKey, "pairUrl", dev.label)}
+                      >
+                        {mintingKey === urlKey ? <Dots /> : copiedKey === urlKey ? "Copied" : "Pair URL"}
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="caption">Needs T3 Connect</span>
+                  )}
+                </li>
+              );
+            })}
+
+            {feedback ? (
+              <li className="hint handoff-feedback" role="status">
+                {feedback}
+              </li>
+            ) : (
+              <li className="hint handoff-hint">
+                {running
+                  ? d.connect
+                    ? "Waiting for the T3 Connect tunnel to answer."
+                    : "Approve T3 Connect in the browser when prompted."
+                  : !d.connect
+                    ? firstDevice
+                      ? `Turn on T3 Connect so ${firstDevice} and other devices can reach this machine.`
+                      : "Use your T3 account to make this machine reachable from your other devices."
+                    : asleep
+                      ? "Asleep. Copying a pairing link wakes this machine automatically."
+                      : reachable
+                        ? "Paste a one-time pairing link in T3 Code → Settings → Environments → Add (or Add route), or run Copy link on another device."
+                        : "T3 Connect is configured. Reachability will update while the machine is awake."}
+              </li>
+            )}
           </>
         ) : (
           <Skeleton rows={1} />

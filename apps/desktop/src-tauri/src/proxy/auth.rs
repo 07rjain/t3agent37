@@ -74,16 +74,26 @@ impl Auth {
 }
 
 pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
+    let auth = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("DPoP "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bearer_accepts_bearer_and_dpop_tokens() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(axum::http::header::AUTHORIZATION, "Bearer tok-1".parse().unwrap());
+        assert_eq!(bearer(&headers), Some("tok-1"));
+
+        headers.insert(axum::http::header::AUTHORIZATION, "DPoP tok-2".parse().unwrap());
+        assert_eq!(bearer(&headers), Some("tok-2"));
+
+        headers.insert(axum::http::header::AUTHORIZATION, "Basic abc".parse().unwrap());
+        assert_eq!(bearer(&headers), None);
+    }
 
     #[test]
     fn a_ticket_opens_only_what_it_was_issued_for() {

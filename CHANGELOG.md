@@ -4,6 +4,16 @@ All notable changes to **t3agent37** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-11-29
+
+### Added
+- **Multi-device linking & one-time pairing links.** Machine details now lists this computer (with **Pair again**) alongside your other devices already linked in T3 Code, with their reachability status.
+- **One-click T3 Connect pairing links & CLI link commands.** Mint fresh 15-minute one-time `/pair#token=...` URLs (for T3 Code → **Settings → Environments → Add** or **Add route**) and `t3 environment link` commands per linked device without exposing secrets in UI state.
+
+### Fixed
+- Local T3 environment linking now includes the machine's T3 Connect route (`--url`) alongside the local wake-on-demand proxy and refreshes automatically when T3 Connect is enabled.
+- The local proxy now accepts both `Bearer` and `DPoP` authorization headers for linked T3 Code requests.
+
 ## [0.4.2] - 2026-11-26
 
 ### Fixed

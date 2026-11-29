@@ -2,10 +2,13 @@
 //! UI-agnostic; the Tauri tray app and the headless `t3agent37-daemon` both drive it.
 
 use crate::agent37::{self, Agent37, BillingInfo, InstanceType, Region};
-use crate::machine::{deregister_for_delete, provision, DiskUsage, Event, HandoffStatus, MachineRuntime, Power, Shared, WatchdogPhase};
+use crate::machine::{
+    deregister_for_delete, provision, DiskUsage, Event, HandoffLink, HandoffStatus, MachineRuntime, PairingKind, Power,
+    Shared, WatchdogPhase,
+};
 use crate::proxy;
 use crate::store::{DeleteLinks, Doomed, Settings, Spend, State, Store};
-use crate::t3desktop::T3Desktop;
+use crate::t3desktop::{Link, T3Desktop};
 use crate::telemetry::{Milestone, Telemetry};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
@@ -890,7 +893,75 @@ pub struct AgentLogin {
     pub signed_in: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedDevice {
+    pub environment_id: String,
+    pub label: String,
+    pub urls: Vec<String>,
+    pub access: Option<String>,
+    pub reachable: Option<bool>,
+}
+
+fn peer_devices_from_links(links: Vec<Link>, managed_env_ids: &[String]) -> Vec<LinkedDevice> {
+    links
+        .into_iter()
+        .filter(|l| !managed_env_ids.iter().any(|id| id == &l.environment_id))
+        .map(|l| {
+            let label = l
+                .label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| l.urls.first().cloned())
+                .unwrap_or_else(|| l.environment_id.clone());
+            let reachable = match l.status.as_deref() {
+                Some("reachable") => Some(true),
+                Some("unreachable") => Some(false),
+                _ => None,
+            };
+            LinkedDevice {
+                environment_id: l.environment_id,
+                label,
+                urls: l.urls,
+                access: l.access,
+                reachable,
+            }
+        })
+        .collect()
+}
+
 impl App {
+    /// Other devices already linked into this computer's T3 Code (excluding Agent37 machines
+    /// managed by t3agent37 itself).
+    pub async fn linked_devices(&self) -> Result<Vec<LinkedDevice>> {
+        let managed: Vec<String> = self
+            .machines
+            .read()
+            .unwrap()
+            .iter()
+            .map(|m| m.machine.record().environment_id)
+            .collect();
+        let links = match self.shared.t3.links().await {
+            Ok(links) => links,
+            Err(e) => {
+                tracing::debug!("reading linked T3 devices: {e:#}");
+                return Ok(Vec::new());
+            }
+        };
+        Ok(peer_devices_from_links(links, &managed))
+    }
+
+    pub async fn handoff_link(
+        &self,
+        machine: &MachineRuntime,
+        kind: PairingKind,
+        device_label: Option<&str>,
+    ) -> Result<HandoffLink> {
+        machine.handoff_link(kind, device_label).await
+    }
+
     pub fn details(&self, machine: &str) -> Result<MachineDetails> {
         let machine = self.machine(machine)?;
         let id = machine.id();
@@ -1314,5 +1385,42 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("unlinks.log")).unwrap(), "environment unlink env\n");
         assert!(Store::new(&dir).load().unwrap().doomed[0].links.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn filters_out_managed_agent37_machines_from_linked_devices() {
+        let exp = chrono::Utc::now() + chrono::TimeDelta::days(20);
+        let links = vec![
+            Link {
+                environment_id: "env-managed".into(),
+                label: Some("devbox".into()),
+                urls: vec!["http://localhost:47731".into()],
+                access: Some("full-access".into()),
+                status: Some("reachable".into()),
+                expires_at: exp,
+            },
+            Link {
+                environment_id: "env-vps".into(),
+                label: Some("ubuntu-8gb-hel1-1".into()),
+                urls: vec!["https://prod-vps.t3coderelay.com".into()],
+                access: Some("full-access".into()),
+                status: Some("reachable".into()),
+                expires_at: exp,
+            },
+            Link {
+                environment_id: "env-other".into(),
+                label: Some("   ".into()),
+                urls: vec!["https://other.t3coderelay.com".into()],
+                access: Some("approval-required".into()),
+                status: Some("unreachable".into()),
+                expires_at: exp,
+            },
+        ];
+        let peers = peer_devices_from_links(links, &["env-managed".into()]);
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[0].label, "ubuntu-8gb-hel1-1");
+        assert_eq!(peers[0].reachable, Some(true));
+        assert_eq!(peers[1].label, "https://other.t3coderelay.com");
+        assert_eq!(peers[1].reachable, Some(false));
     }
 }

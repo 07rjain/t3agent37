@@ -14,10 +14,18 @@ use crate::process::command;
 const BUNDLE_ID: &str = "com.t3tools.t3code";
 
 /// An environment linked into the desktop app's T3 server.
-#[derive(serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
     pub environment_id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub urls: Vec<String>,
+    #[serde(default)]
+    pub access: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -124,10 +132,16 @@ impl T3Desktop {
         Ok(serde_json::from_slice(&self.environment(&["list", "--json"]).await?)?)
     }
 
-    /// Links the environment answering at `url`, with a one-time pairing code from it. `access`
-    /// caps what agents here may do there.
-    pub async fn link(&self, url: &str, pairing_code: &str, access: &str) -> Result<()> {
-        self.environment(&["link", url, "--pairing-code", pairing_code, "--access", access]).await?;
+    /// Links the environment answering at `url` (plus any `extra_urls` tried after it), with a
+    /// one-time pairing code from it. `access` caps what agents here may do there.
+    pub async fn link(&self, url: &str, extra_urls: &[&str], pairing_code: &str, access: &str) -> Result<()> {
+        let mut args = vec!["link", url];
+        for extra in extra_urls {
+            args.push("--url");
+            args.push(extra);
+        }
+        args.extend(["--pairing-code", pairing_code, "--access", access]);
+        self.environment(&args).await?;
         Ok(())
     }
 
@@ -275,6 +289,35 @@ fn local_origin() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_linked_environments_json_with_labels_and_urls() {
+        let raw = r#"[
+            {
+                "environmentId": "env-mac",
+                "label": "Rishabh's MacBook Air",
+                "urls": ["https://prod-abc.t3coderelay.com"],
+                "access": "full-access",
+                "status": "reachable",
+                "expiresAt": "2026-12-28T00:00:00Z"
+            },
+            {
+                "environmentId": "env-box",
+                "urls": ["https://3774-xyz.instabox.tech"],
+                "status": "unreachable",
+                "expiresAt": "2026-12-28T00:00:00Z"
+            }
+        ]"#;
+        let links: Vec<Link> = serde_json::from_str(raw).unwrap();
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].environment_id, "env-mac");
+        assert_eq!(links[0].label.as_deref(), Some("Rishabh's MacBook Air"));
+        assert_eq!(links[0].urls, vec!["https://prod-abc.t3coderelay.com"]);
+        assert_eq!(links[0].access.as_deref(), Some("full-access"));
+        assert_eq!(links[0].status.as_deref(), Some("reachable"));
+        assert_eq!(links[1].label, None);
+        assert_eq!(links[1].status.as_deref(), Some("unreachable"));
+    }
 
     /// Against the running desktop app, with t3boat's own session file:
     /// `cargo test reads_the_desktop_projects -- --ignored --nocapture`.

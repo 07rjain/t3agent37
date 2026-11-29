@@ -115,6 +115,9 @@ impl MachineRuntime {
                     tracing::warn!("setting T3 Connect preferences for {}: {error:#}", self.id());
                 }
             }
+            if let Err(error) = self.ensure_linked().await {
+                tracing::warn!("refreshing local T3 link after connect setup for {}: {error:#}", self.id());
+            }
             Ok(())
         }).await
     }

@@ -13,6 +13,7 @@ mod work;
 
 pub use connect::HandoffStatus;
 pub(crate) use connect::deregister_for_delete;
+pub use link::{HandoffLink, PairingKind};
 
 use crate::agent37::{self, Agent37, Instance};
 use crate::proxy::auth::Auth;

@@ -14,7 +14,9 @@ import type {
   CommandArgs,
   CommandName,
   DiskUsage,
+  HandoffLink,
   InstanceType,
+  LinkedDevice,
   LocalProject,
   MachineDetails,
   MachineProject,
@@ -442,6 +444,41 @@ function create(): MockBackend {
         connectPending.delete(id);
         emit();
       }
+    },
+
+    async linked_devices(): Promise<LinkedDevice[]> {
+      await wait(150);
+      return [
+        {
+          environmentId: "env_ubuntu_hel1",
+          label: "ubuntu-8gb-hel1-1",
+          urls: ["https://ubuntu-8gb-hel1-1.t3coderelay.com"],
+          access: "full-access",
+          reachable: true,
+        },
+      ];
+    },
+
+    async create_handoff_link({ id, kind }): Promise<HandoffLink> {
+      const m = find(id);
+      if (!connectOn.has(id)) {
+        throw "Turn on T3 Connect first so other devices can reach this machine.";
+      }
+      await wait(250);
+      const base = `https://${m.name}.example.com`;
+      const code = Math.random().toString(36).slice(2, 14);
+      if (kind === "pairUrl") {
+        return {
+          value: `${base}/pair#token=${code}`,
+          masked: `${base}/pair#token=••••••`,
+          expiresInSecs: 900,
+        };
+      }
+      return {
+        value: `t3 environment link ${base} --pairing-code ${code} --access full-access`,
+        masked: `t3 environment link ${base} --pairing-code •••••• --access full-access`,
+        expiresInSecs: 900,
+      };
     },
 
     async sign_in_agent({ id, agent }) {

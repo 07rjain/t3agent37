@@ -481,6 +481,19 @@ async fn dispatch(ui: &Arc<WebUi>, cmd: &str, args: Value) -> Result<Value> {
             app.machine(id)?.turn_on_connect().await?;
             Ok(Value::Null)
         }
+        "linked_devices" => Ok(serde_json::to_value(app.linked_devices().await?)?),
+        "create_handoff_link" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args {
+                id: String,
+                kind: crate::machine::PairingKind,
+                device_label: Option<String>,
+            }
+            let a: Args = serde_json::from_value(args)?;
+            let link = app.machine(&a.id)?.handoff_link(a.kind, a.device_label.as_deref()).await?;
+            Ok(serde_json::to_value(link)?)
+        }
         "latest_thread" => {
             let id = str_arg(&args, "id")?;
             Ok(serde_json::to_value(app.machine(id)?.latest_thread().await)?)

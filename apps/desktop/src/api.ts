@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CommandArgs, CommandName, CommandResult, MachineDetails, UiState } from "./types";
+import type { CommandArgs, CommandName, CommandResult, LinkedDevice, MachineDetails, UiState } from "./types";
 
 export interface Notice {
   title: string;
@@ -168,4 +168,27 @@ export function useLatestThread(id: string): string | null {
     };
   }, [id]);
   return latest?.id === id ? latest.thread : null;
+}
+
+/** Other devices already linked into this computer's T3 Code (excluding managed Agent37 machines). */
+export function useLinkedDevices(refreshKey?: unknown): {
+  devices: LinkedDevice[] | null;
+  refresh: () => void;
+} {
+  const [devices, setDevices] = useState<LinkedDevice[] | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    call("linked_devices", undefined).then(
+      (list) => live && setDevices(list),
+      () => live && setDevices([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [refreshKey, tick]);
+
+  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  return { devices, refresh };
 }

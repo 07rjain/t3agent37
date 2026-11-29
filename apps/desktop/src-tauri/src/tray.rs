@@ -701,6 +701,23 @@ async fn turn_on_connect(ui: State<'_, Ui>, id: String) -> Res {
 }
 
 #[tauri::command]
+async fn linked_devices(ui: State<'_, Ui>) -> Res<Vec<app::LinkedDevice>> {
+    ui.app()?.linked_devices().await.map_err(err)
+}
+
+#[tauri::command]
+async fn create_handoff_link(
+    ui: State<'_, Ui>,
+    id: String,
+    kind: crate::machine::PairingKind,
+    device_label: Option<String>,
+) -> Res<crate::machine::HandoffLink> {
+    let app = ui.app()?;
+    let machine = app.machine(&id).map_err(err)?;
+    machine.handoff_link(kind, device_label.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
 async fn keep_awake(ui: State<'_, Ui>, id: String, minutes: Option<u32>) -> Res {
     ui.app()?.machine(&id).map_err(err)?.keep_awake(minutes).await.map_err(err)
 }
@@ -806,6 +823,8 @@ pub fn run() {
             sign_in_agent,
             sign_in_github,
             turn_on_connect,
+            linked_devices,
+            create_handoff_link,
             get_machine_details,
             latest_thread,
             update_settings,

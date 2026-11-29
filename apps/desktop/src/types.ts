@@ -171,6 +171,22 @@ export interface MachineDetails {
   githubSignedIn: boolean;
 }
 
+export interface LinkedDevice {
+  environmentId: string;
+  label: string;
+  urls: string[];
+  access: string | null;
+  reachable: boolean | null;
+}
+
+export type PairingKind = "pairUrl" | "cliCommand";
+
+export interface HandoffLink {
+  value: string;
+  masked: string;
+  expiresInSecs: number;
+}
+
 export interface Commands {
   get_state: [undefined, UiState];
   save_api_key: [{ apiKey: string }, void]; // stays on this computer, never on a machine
@@ -198,6 +214,11 @@ export interface Commands {
   sign_in_agent: [{ id: string; agent: string }, void];
   sign_in_github: [{ id: string; token?: string }, void]; // no token: browser device login
   turn_on_connect: [{ id: string }, void]; // resolves after browser approval and tunnel setup
+  linked_devices: [undefined, LinkedDevice[]]; // other devices already linked in T3 Code
+  create_handoff_link: [
+    { id: string; kind: PairingKind; deviceLabel?: string },
+    HandoffLink,
+  ]; // mints a fresh one-time pairing link or CLI link command for T3 Connect
   latest_thread: [{ id: string }, string | null]; // thread id
   get_machine_details: [{ id: string }, MachineDetails];
   add_mcp: [{ client: McpClient }, void];
