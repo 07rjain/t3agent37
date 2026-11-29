@@ -307,9 +307,11 @@ fn apply_provider_deltas(held: &Value, deltas: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// T3 Code learns LAN and tailnet routes from `directEndpoints` and would bypass the proxy.
-/// It also switches direct pairing to DPoP when `accessTokenRenewal` is advertised, whereas the
-/// localhost proxy issues long-lived Bearer tokens so connections survive sleep without renewal.
+/// T3 Code learns LAN and tailnet routes from `directEndpoints` and would bypass the proxy
+/// (or reuse the proxy's local Bearer token against the upstream server, causing 401 -> blocked
+/// on restart). It also switches direct pairing to DPoP when `accessTokenRenewal` is advertised,
+/// whereas the localhost proxy issues long-lived Bearer tokens so connections survive sleep
+/// without renewal.
 pub fn sanitize_server_config(config: &mut Value) {
     if let Some(config) = config.as_object_mut() {
         config.remove("directEndpoints");
@@ -483,7 +485,10 @@ mod tests {
     #[test]
     fn sanitize_server_config_strips_direct_endpoints_and_disables_access_token_renewal() {
         let mut cfg = json!({
-            "directEndpoints": ["https://private.invalid"],
+            "directEndpoints": [
+                {"kind": "lan", "httpBaseUrl": "http://10.0.0.5:3773"},
+                {"kind": "tailnet", "httpBaseUrl": "https://mi6-dev.tailnet.ts.net"}
+            ],
             "environment": {
                 "environmentId": "env-1",
                 "capabilities": {"accessTokenRenewal": true, "other": true}

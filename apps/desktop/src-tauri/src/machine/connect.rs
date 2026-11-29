@@ -199,11 +199,18 @@ impl MachineRuntime {
         bail!("T3 Code restarted but did not activate a T3 Connect tunnel. Try setting up handoffs again.");
     }
 
-    pub(super) async fn refresh_connect(&self) {
+    pub async fn refresh_connect(&self) {
         let Ok(_operation) = self.connect_operation.try_lock() else { return };
         match self.connect_api(Method::GET, "link-state", None).await {
             Ok(state) => {
-                self.apply_connect_state(&state);
+                let prev = self.handoff_status().address;
+                let on = self.apply_connect_state(&state);
+                let next = self.handoff_status().address;
+                if on && next.is_some() && next != prev
+                    && let Err(error) = self.ensure_linked().await
+                {
+                    tracing::warn!("refreshing local T3 link after connect address update for {}: {error:#}", self.id());
+                }
             }
             Err(e) => {
                 if self.handoff.lock().unwrap().reachable.take().is_some() {
@@ -218,25 +225,26 @@ impl MachineRuntime {
         let on = state["linked"] == true
             && state["managedTunnelActive"] == true
             && state["linkRevoked"] != true;
+        let address = if on { state["tunnelHostname"].as_str().and_then(handoff_address) } else { None };
         let changed = {
             let mut handoff = self.handoff.lock().unwrap();
-            let address = if on { state["tunnelHostname"].as_str().and_then(handoff_address) } else { None };
             let reachable = if on && self.power() == Power::Running {
                 checked_reachability(&state["reachability"], handoff.check_after)
             } else {
                 None
             };
             let changed = handoff.address != address || handoff.reachable != reachable;
-            handoff.address = address;
+            handoff.address = address.clone();
             handoff.reachable = reachable;
             changed
         };
         let record = self.record();
         // Keep the evidence needed for deletion even if the tunnel later goes away.
         let cleanup = record.connect_cleanup || record.connect || (state["linked"] == true && state["linkRevoked"] != true);
-        if record.connect != on || record.connect_cleanup != cleanup {
+        if record.connect != on || record.connect_cleanup != cleanup || record.connect_address != address {
             self.update_record(|r| {
                 r.connect = on;
+                r.connect_address = address;
                 r.connect_cleanup |= cleanup;
             });
         } else if changed {

@@ -4,6 +4,12 @@ All notable changes to **t3agent37** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-11-29
+
+### Fixed
+- Persist each machine's T3 Connect address across app restarts and sleep, and automatically refresh the local T3 peer link (`--url`) as soon as a T3 Connect address is discovered.
+- Serve cached `/.well-known/t3/environment` descriptors immediately on the localhost proxy (refreshing upstream in the background while running) so T3 Code's 500 ms route-check race always prefers the loopback proxy when a secondary remote route is also configured.
+
 ## [0.4.3] - 2026-11-29
 
 ### Added

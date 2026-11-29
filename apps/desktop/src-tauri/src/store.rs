@@ -52,6 +52,10 @@ pub struct Machine {
     /// T3 Connect is on there: other devices reach it with the user's T3 account.
     #[serde(default)]
     pub connect: bool,
+    /// Last known HTTPS origin for this machine's T3 Connect tunnel (`https://<host>`).
+    /// Persisted so T3 Code still knows a reachable peer-link address across restarts and sleep.
+    #[serde(default)]
+    pub connect_address: Option<String>,
     /// Enrollment was attempted or a registration was seen. It can outlive the tunnel.
     #[serde(default)]
     pub connect_cleanup: bool,

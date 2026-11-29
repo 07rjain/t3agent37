@@ -113,10 +113,26 @@ fn iso_in(secs: i64) -> String {
 }
 
 async fn descriptor(State(m): M) -> Response {
-    if m.power() == Power::Running {
-        let _ = tokio::time::timeout(DESCRIPTOR_REFRESH, m.fetch_descriptor()).await;
-    }
     let cached = m.cache.lock().unwrap().descriptor.clone();
+    let cached = match cached {
+        Some(d) => {
+            // Answer immediately from cache so T3 Code's 500 ms route-check race always prefers
+            // this loopback proxy over any learned remote route, refreshing upstream in the background.
+            if m.power() == Power::Running {
+                let m_bg = m.clone();
+                tokio::spawn(async move {
+                    let _ = tokio::time::timeout(DESCRIPTOR_REFRESH, m_bg.fetch_descriptor()).await;
+                });
+            }
+            Some(d)
+        }
+        None => {
+            if m.power() == Power::Running {
+                let _ = tokio::time::timeout(DESCRIPTOR_REFRESH, m.fetch_descriptor()).await;
+            }
+            m.cache.lock().unwrap().descriptor.clone()
+        }
+    };
     match cached {
         Some(mut d) => {
             // The sidebar shows the machine's name, not the sandbox hostname.

@@ -60,6 +60,7 @@ struct Mock {
     null_manifest: AtomicBool,
     reject_sleep_ack: AtomicBool,
     fail_resize: AtomicBool,
+    connect_hostname: Mutex<Option<String>>,
 }
 
 impl Mock {
@@ -193,6 +194,26 @@ async fn upstream_http(State(mock): State<Arc<Mock>>, req: Request) -> Response 
             mock.event("shell");
             Json(snapshot()).into_response()
         }
+        "/api/connect/link-state" => {
+            bearer(req.headers(), UPSTREAM);
+            let host = mock.connect_hostname.lock().unwrap().clone();
+            match host {
+                Some(h) => Json(json!({
+                    "linked": true,
+                    "managedTunnelActive": true,
+                    "linkRevoked": false,
+                    "tunnelHostname": h,
+                    "reachability": {"status": "reachable", "checkedAt": "2026-11-28T12:00:00Z"}
+                }))
+                .into_response(),
+                None => Json(json!({
+                    "linked": false,
+                    "managedTunnelActive": false,
+                    "linkRevoked": false
+                }))
+                .into_response(),
+            }
+        }
         path => panic!("unexpected upstream HTTP request: {path}"),
     }
 }
@@ -222,7 +243,7 @@ async fn upstream_ws(
             let answer = match req["tag"].as_str().unwrap() {
                 "subscribeServerConfig" => json!({
                     "_tag": "Chunk", "requestId": id,
-                    "values": [{"config": {
+                    "values": [{"type": "snapshot", "config": {
                         "directEndpoints": ["https://private.invalid"],
                         "environment": {"capabilities": {"accessTokenRenewal": true}},
                         "fixture": true
@@ -342,6 +363,7 @@ impl Fixture {
             null_manifest: AtomicBool::new(false),
             reject_sleep_ack: AtomicBool::new(false),
             fail_resize: AtomicBool::new(false),
+            connect_hostname: Mutex::new(None),
         });
         let api = start_mock(
             &mut tasks,
@@ -518,13 +540,38 @@ async fn pairing_injects_edge_credentials_and_strips_direct_endpoints() {
     assert_eq!(
         reply(&mut ws, LIMIT).await,
         json!({
-            "_tag": "Chunk", "requestId": "config", "values": [{"config": {
+            "_tag": "Chunk", "requestId": "config", "values": [{"type": "snapshot", "config": {
                 "environment": {"capabilities": {"accessTokenRenewal": false}},
                 "fixture": true
             }}]
         })
     );
     assert_eq!(f.mock.events(), ["running", "shell", "ws-upgrade"]);
+}
+
+#[tokio::test]
+async fn connect_address_persists_without_leaking_direct_endpoints() {
+    let f = Fixture::new("running").await;
+    f.machine.prime().await.unwrap();
+    let token = f.pair().await;
+
+    *f.mock.connect_hostname.lock().unwrap() = Some("mi6-dev.t3coderelay.com".into());
+    f.machine.refresh_connect().await;
+    assert_eq!(
+        f.machine.record().connect_address.as_deref(),
+        Some("https://mi6-dev.t3coderelay.com")
+    );
+    assert_eq!(
+        f.machine.handoff_status().address.as_deref(),
+        Some("https://mi6-dev.t3coderelay.com")
+    );
+
+    // `directEndpoints` stays stripped so T3 Code never saves a learned route that reuses the
+    // proxy's local Bearer token against the upstream T3 server.
+    let mut ws = f.ws(&token).await;
+    rpc(&mut ws, "config", "subscribeServerConfig", json!({})).await;
+    let initial = reply(&mut ws, LIMIT).await;
+    assert!(initial["values"][0]["config"].get("directEndpoints").is_none());
 }
 
 #[tokio::test]
@@ -820,7 +867,7 @@ async fn descriptor_disables_access_token_renewal_and_supports_bearer_pairing() 
     assert_eq!(
         reply(&mut ws, LIMIT).await,
         json!({
-            "_tag": "Chunk", "requestId": "cfg", "values": [{"config": {
+            "_tag": "Chunk", "requestId": "cfg", "values": [{"type": "snapshot", "config": {
                 "environment": {"capabilities": {"accessTokenRenewal": false}},
                 "fixture": true
             }}]

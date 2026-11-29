@@ -224,6 +224,7 @@ impl MachineRuntime {
     pub fn new(shared: Arc<Shared>, record: Machine, dir: PathBuf) -> Self {
         let cache = Cache::load(&cache::cache_path(&dir));
         let shell = cache.capture.as_ref().map(|c| c.shell.clone());
+        let initial_handoff_address = record.connect.then(|| record.connect_address.clone()).flatten();
         let this = Self {
             shared,
             record: RwLock::new(record),
@@ -242,7 +243,7 @@ impl MachineRuntime {
             sleep_failure: Mutex::new(None),
             projects: Mutex::new(Vec::new()),
             adding: Mutex::new(Vec::new()),
-            handoff: Mutex::new(HandoffStatus::default()),
+            handoff: Mutex::new(HandoffStatus { address: initial_handoff_address, ..Default::default() }),
             connect_operation: tokio::sync::Mutex::new(()),
             peer_link_operation: tokio::sync::Mutex::new(()),
         };
